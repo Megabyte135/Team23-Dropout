@@ -57,6 +57,20 @@ MACRO = {2008: (7.6, 2.6, 0.32), 2009: (9.4, -0.8, -3.12), 2010: (10.8, 1.4, 1.7
          2012: (15.5, 2.8, -4.06), 2013: (16.2, 0.3, -0.92), 2014: (13.9, -0.3, 0.79), 2015: (12.4, 0.5, 1.79),
          2016: (11.1, 0.6, 2.02), 2017: (8.9, 1.4, 3.51)}
 YES_NO = {0: "no", 1: "yes"}
+COLUMNS = (["Marital status", "Application mode", "Application order", "Course", "Daytime/evening attendance",
+            "Previous qualification", "Previous qualification (grade)", "Nacionality", "Mother's qualification",
+            "Father's qualification", "Mother's occupation", "Father's occupation", "Admission grade", "Displaced",
+            "Educational special needs", "Debtor", "Tuition fees up to date", "Gender", "Scholarship holder",
+            "Age at enrollment", "International"]
+           + [f"Curricular units {s} sem ({k})" for s in ("1st", "2nd")
+              for k in ("credited", "enrolled", "evaluations", "approved", "grade", "without evaluations")]
+           + ["Unemployment rate", "Inflation rate", "GDP"])
+CU_LABELS = {"enrolled": "Units enrolled", "approved": "Units passed", "grade": "Average grade (0-20)",
+             "evaluations": "Exams taken", "credited": "Units credited from before", "without evaluations": "Units with no exam"}
+FEATURE_LABELS = {"pass_rate_sem1": "Pass rate, 1st sem", "pass_rate_sem2": "Pass rate, 2nd sem",
+                  "grade_delta": "Grade change, 2nd vs 1st sem", "pass_rate_delta": "Pass rate change, 2nd vs 1st sem",
+                  "log_age": "Age at enrollment", "credited_total": "Units credited, total",
+                  "enrolled_mean": "Units enrolled per sem", "no_units": "No units in a semester"}
 EXAMPLES = {
     "Test student #44": {'Marital status': 2, 'Application mode': 39, 'Application order': 1, 'Course': 9853, 'Daytime/evening attendance': 1, 'Previous qualification': 12, 'Previous qualification (grade)': 133.1, "Mother's qualification": 37, "Father's qualification": 37, "Mother's occupation": 7, "Father's occupation": 8, 'Admission grade': 103.0, 'Displaced': 0, 'Debtor': 0, 'Tuition fees up to date': 1, 'Gender': 0, 'Scholarship holder': 0, 'Age at enrollment': 41, 'Curricular units 1st sem (credited)': 0, 'Curricular units 1st sem (enrolled)': 6, 'Curricular units 1st sem (evaluations)': 0, 'Curricular units 1st sem (approved)': 0, 'Curricular units 1st sem (grade)': 0.0, 'Curricular units 1st sem (without evaluations)': 0, 'Curricular units 2nd sem (credited)': 0, 'Curricular units 2nd sem (enrolled)': 6, 'Curricular units 2nd sem (evaluations)': 0, 'Curricular units 2nd sem (approved)': 0, 'Curricular units 2nd sem (grade)': 0.0, 'Curricular units 2nd sem (without evaluations)': 0, 'year': 2013},
     "Test student #512": {'Marital status': 1, 'Application mode': 17, 'Application order': 2, 'Course': 9238, 'Daytime/evening attendance': 1, 'Previous qualification': 1, 'Previous qualification (grade)': 136.0, "Mother's qualification": 1, "Father's qualification": 3, "Mother's occupation": 3, "Father's occupation": 4, 'Admission grade': 126.6, 'Displaced': 1, 'Debtor': 0, 'Tuition fees up to date': 1, 'Gender': 0, 'Scholarship holder': 0, 'Age at enrollment': 18, 'Curricular units 1st sem (credited)': 0, 'Curricular units 1st sem (enrolled)': 6, 'Curricular units 1st sem (evaluations)': 6, 'Curricular units 1st sem (approved)': 6, 'Curricular units 1st sem (grade)': 16.5, 'Curricular units 1st sem (without evaluations)': 0, 'Curricular units 2nd sem (credited)': 0, 'Curricular units 2nd sem (enrolled)': 6, 'Curricular units 2nd sem (evaluations)': 7, 'Curricular units 2nd sem (approved)': 6, 'Curricular units 2nd sem (grade)': 17.4286, 'Curricular units 2nd sem (without evaluations)': 0, 'year': 2016}}
@@ -69,75 +83,98 @@ def load(path):
 
 st.set_page_config(page_title="Team 23 · Student dropout risk", layout="wide")
 st.title("Student dropout risk")
-st.caption("Expected quality on a new intake: forward macro-F1 ≈ 0.70 (trained on earlier cohorts, tested on later ones).")
-no_financial = st.checkbox("Without financial features (Debtor, Tuition fees up to date)")
+st.write("Fill in what you know about a student: the forecast on the right updates immediately. "
+         "Expected quality on a new intake: macro-F1 ≈ 0.70.")
+no_financial = st.toggle("Ignore financial data (debts, tuition fees)",
+                         help="Use the model trained without Debtor and Tuition fees up to date.")
 bundle = load("Team23_Week4_no_financial.joblib" if no_financial else "Team23_Week3_best_pipeline.joblib")
 pipeline, classes = bundle["pipeline"], bundle["classes"]
 
-single, batch = st.tabs(["One student", "CSV upload"])
+single, batch = st.tabs(["One student", "Many students (CSV)"])
 
 with single:
-    preset = st.selectbox("Start from", ["Custom", *EXAMPLES])
+    form, result = st.columns([3, 2], gap="large")
+    preset = form.selectbox("Fill the form with", ["My own data", *EXAMPLES])
     v = EXAMPLES.get(preset, {})
-    pick = lambda label, options, default, col: col.selectbox(label, list(options), index=list(options).index(v.get(label, default)),
-                                                              format_func=options.get,
-                                                              key=f"{label}{preset}")
-    num = lambda label, default, col, **kw: col.number_input(label, value=v.get(label, default), key=f"{label}{preset}", **kw)
+    pick = lambda name, options, default, col, label=None: col.selectbox(label or name, list(options), format_func=options.get,
+                                                                         index=list(options).index(v.get(name, default)),
+                                                                         key=f"{name}{preset}")
+    num = lambda name, default, col, label=None, **kw: col.number_input(label or name, value=v.get(name, default),
+                                                                        key=f"{name}{preset}", **kw)
 
-    a, b, c = st.columns(3)
-    a.subheader("Background")
-    year = a.selectbox("Year of enrolment", list(MACRO), index=list(MACRO).index(v.get("year", 2017)), key=f"year{preset}")
-    row = {"Marital status": pick("Marital status", MARITAL, 1, a),
-           "Application mode": pick("Application mode", APPLICATION_MODE, 1, a),
-           "Application order": num("Application order", 1, a, min_value=0, max_value=9),
-           "Course": pick("Course", COURSE, 9500, a),
-           "Daytime/evening attendance": pick("Daytime/evening attendance", {1: "daytime", 0: "evening"}, 1, a),
+    s = form.expander("Student and admission", expanded=True)
+    a, b = s.columns(2)
+    year = a.selectbox("Year of enrollment", list(MACRO), index=list(MACRO).index(v.get("year", 2017)), key=f"year{preset}",
+                       help="Sets unemployment, inflation and GDP of that year.")
+    row = {"Course": pick("Course", COURSE, 9500, b),
+           "Daytime/evening attendance": pick("Daytime/evening attendance", {1: "daytime", 0: "evening"}, 1, a, "Attendance"),
+           "Application mode": pick("Application mode", APPLICATION_MODE, 1, b),
+           "Application order": num("Application order", 1, a, "Course choice rank (0 = first)", min_value=0, max_value=9),
+           "Admission grade": num("Admission grade", 127.0, b, "Admission grade (0-200)", min_value=0.0, max_value=200.0),
            "Previous qualification": pick("Previous qualification", PREVIOUS, 1, a),
-           "Previous qualification (grade)": num("Previous qualification (grade)", 130.0, a, min_value=0.0, max_value=200.0),
-           "Nacionality": 1,
-           "Mother's qualification": pick("Mother's qualification", PARENT_QUAL, 1, b),
-           "Father's qualification": pick("Father's qualification", PARENT_QUAL, 1, b),
-           "Mother's occupation": pick("Mother's occupation", OCCUPATION, 9, b),
-           "Father's occupation": pick("Father's occupation", OCCUPATION, 9, b),
-           "Admission grade": num("Admission grade", 127.0, b, min_value=0.0, max_value=200.0),
-           "Displaced": pick("Displaced", YES_NO, 1, b),
-           "Educational special needs": 0,
-           "Debtor": pick("Debtor", YES_NO, 0, b),
-           "Tuition fees up to date": pick("Tuition fees up to date", YES_NO, 1, b),
+           "Previous qualification (grade)": num("Previous qualification (grade)", 130.0, b,
+                                                 "Previous qualification grade (0-200)", min_value=0.0, max_value=200.0),
+           "Age at enrollment": num("Age at enrollment", 20, a, min_value=17, max_value=70),
            "Gender": pick("Gender", {0: "female", 1: "male"}, 0, b),
-           "Scholarship holder": pick("Scholarship holder", YES_NO, 0, b),
-           "Age at enrollment": num("Age at enrollment", 20, b, min_value=17, max_value=70),
-           "International": 0}
-    c.subheader("Curricular units")
-    for sem in ("1st", "2nd"):
-        for kind, default in (("credited", 0), ("enrolled", 6), ("evaluations", 8), ("approved", 5), ("grade", 12.5),
+           "Marital status": pick("Marital status", MARITAL, 1, a),
+           "Displaced": pick("Displaced", YES_NO, 1, b, "Lives away from home"),
+           "Scholarship holder": pick("Scholarship holder", YES_NO, 0, a),
+           "Nacionality": 1, "Educational special needs": 0, "International": 0}
+
+    f = form.expander("Finances", expanded=not no_financial)
+    a, b = f.columns(2)
+    row["Debtor"] = pick("Debtor", YES_NO, 0, a, "Has debts to the university")
+    row["Tuition fees up to date"] = pick("Tuition fees up to date", YES_NO, 1, b)
+
+    p = form.expander("Parents")
+    a, b = p.columns(2)
+    for parent, col in (("Mother", a), ("Father", b)):
+        row[f"{parent}'s qualification"] = pick(f"{parent}'s qualification", PARENT_QUAL, 1, col)
+        row[f"{parent}'s occupation"] = pick(f"{parent}'s occupation", OCCUPATION, 9, col, f"{parent}'s occupation (UCI code)")
+
+    g = form.expander("First year results", expanded=True)
+    for sem, col in zip(("1st", "2nd"), g.columns(2)):
+        col.markdown(f"**{sem} semester**")
+        for kind, default in (("enrolled", 6), ("approved", 5), ("grade", 12.5), ("evaluations", 8), ("credited", 0),
                               ("without evaluations", 0)):
             name = f"Curricular units {sem} sem ({kind})"
-            row[name] = num(name, float(default) if kind == "grade" else default, c, min_value=0.0 if kind == "grade" else 0,
-                            max_value=20.0 if kind == "grade" else 50)
+            row[name] = num(name, default, col, CU_LABELS[kind], min_value=type(default)(0),
+                            max_value=type(default)(20 if kind == "grade" else 50))
     row["Unemployment rate"], row["Inflation rate"], row["GDP"] = MACRO[year]
-    X = pd.DataFrame([row])
+    X = pd.DataFrame([row])[COLUMNS]
 
     proba = pipeline.predict_proba(X)[0]
-    st.subheader("Prediction")
-    st.dataframe(pd.DataFrame([proba], columns=classes).style.format("{:.2f}"), hide_index=True)
+    result.subheader("Forecast")
+    result.metric("Dropout risk", f"{proba[0]:.0%}", help="Probability that the student drops out.")
+    for c, pr in zip(classes, proba):
+        result.progress(float(pr), text=f"{c}: {pr:.0%}")
 
-    st.subheader("Why: SHAP contributions to P(Dropout)")
+    result.subheader("Why this dropout risk")
+    result.caption("Red bars raise the risk, blue bars lower it. On the left: the student's value for each factor.")
     pre = pipeline[:-1]
-    Xt = pd.DataFrame(np.asarray(pre.transform(X)), columns=pre.get_feature_names_out())
+    names = list(pre.get_feature_names_out())
+    Xt = pd.DataFrame(np.asarray(pre.transform(X)), columns=names)
+    built = pipeline.named_steps["features"].transform(X)
+    shown = [built[n].iloc[0] if n in built else Xt[n].iloc[0] for n in names]
+    shown[names.index("log_age")] = X["Age at enrollment"].iloc[0]
     sv = shap.TreeExplainer(pipeline.named_steps["model"])(Xt)
     plt.figure()
-    shap.plots.waterfall(sv[0, :, 0], max_display=12, show=False)
-    st.pyplot(plt.gcf(), clear_figure=True)
+    shap.plots.waterfall(shap.Explanation(sv.values[0, :, 0], sv.base_values[0, 0], np.round(np.array(shown, dtype=float), 2),
+                                          feature_names=[FEATURE_LABELS.get(n, n.replace("Curricular units ", "")) for n in names]),
+                         max_display=10, show=False)
+    result.pyplot(plt.gcf(), clear_figure=True)
 
 with batch:
-    st.write("Upload a CSV with the 36 input columns of the UCI dataset (`;` or `,` separated). "
-             "The 15% of students with the highest P(Dropout) are listed for contact.")
-    file = st.file_uploader("CSV file", type="csv")
+    st.write("1. Download the template and fill one row per student (same columns as the UCI dataset).  \n"
+             "2. Upload it: you get the 15% of students with the highest dropout risk, ready to contact.")
+    st.download_button("Download CSV template", X.head(0).to_csv(index=False).encode(), "students_template.csv",
+                       "text/csv")
+    file = st.file_uploader("Upload filled CSV", type="csv")
     if file:
         df = pd.read_csv(file, sep=None, engine="python", encoding="utf-8-sig")
         df.columns = df.columns.str.strip()
-        df["P(Dropout)"] = pipeline.predict_proba(df.drop(columns=["Target"], errors="ignore"))[:, 0]
-        top = df.sort_values("P(Dropout)", ascending=False).head(int(np.ceil(0.15 * len(df))))
-        st.dataframe(top)
-        st.download_button("Download top 15% list", top.to_csv(index=True).encode(), "top15_dropout_risk.csv", "text/csv")
+        df.insert(0, "Dropout risk", pipeline.predict_proba(df.drop(columns=["Target"], errors="ignore"))[:, 0])
+        top = df.sort_values("Dropout risk", ascending=False).head(int(np.ceil(0.15 * len(df))))
+        st.write(f"{len(top)} of {len(df)} students to contact first:")
+        st.dataframe(top.style.format({"Dropout risk": "{:.0%}"}))
+        st.download_button("Download this list", top.to_csv(index=True).encode(), "top15_dropout_risk.csv", "text/csv")
